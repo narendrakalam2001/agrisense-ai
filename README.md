@@ -83,7 +83,7 @@ Per-class precision / recall / F1 for **all 38 classes** (including the weakest)
 | 🧠 **Model Card** | [models/model_card.json](models/model_card.json) |
 
 
-> ⚠️ AWS Lambda cold start: ~1–5 s on the first request after the function has been idle (CloudWatch `Init Duration`, see [measured numbers](#-aws-lambda-deployment-live-api)). Later requests are fast.
+> ⚠️ AWS Lambda cold start: ~1–10 s on the first request after the function has been idle (CloudWatch `Init Duration`, see [measured numbers](#-aws-lambda-deployment-live-api)). Later requests are fast.
 
 ---
 
@@ -125,7 +125,7 @@ The image is built from [`Dockerfile.lambda`](Dockerfile.lambda) with [`requirem
 
 | Metric | Observed |
 |---|---|
-| Cold start (CloudWatch `Init Duration`) | ~1–5 s |
+| Cold start (CloudWatch `Init Duration`) | ~1–10 s (the slowest ones came right after deploying a new image) |
 | `/health` (warm) | about 90 ms |
 | `/detect` | about 4 s on a request made right after a cold start |
 | `/chat` (warm) | about 13 s, because the Gemini tool-calling loop makes several model calls |

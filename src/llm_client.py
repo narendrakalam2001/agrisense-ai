@@ -24,6 +24,11 @@ TRANSIENT_STATUS_CODES = frozenset({429, 500, 503, 504})
 MAX_RETRIES = 2
 RETRY_DELAY_SECONDS = 2.0
 
+# Per-request HTTP timeout (milliseconds). Without it a stalled Gemini call can
+# hang until the host kills the request (AWS Lambda: 502 after the function
+# timeout). A timeout fails fast with a clear error instead.
+REQUEST_TIMEOUT_MS = 25_000
+
 DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
 
 
@@ -60,13 +65,16 @@ class GeminiTextClient:
 
     def __init__(self, model_name: str = DEFAULT_GEMINI_MODEL, api_key: str | None = None) -> None:
         from google import genai
+        from google.genai import types
 
         try:
             key = require_api_key("GEMINI_API_KEY", api_key or GEMINI_API_KEY)
         except Exception as exc:  # noqa: BLE001 - normalize to GeminiClientError
             raise GeminiClientError(str(exc)) from exc
 
-        self._client = genai.Client(api_key=key)
+        self._client = genai.Client(
+            api_key=key, http_options=types.HttpOptions(timeout=REQUEST_TIMEOUT_MS)
+        )
         self._model_name = model_name
 
     def generate_content(self, prompt: str):
@@ -97,7 +105,9 @@ class GeminiChatClient:
         except Exception as exc:  # noqa: BLE001 - normalize to GeminiClientError
             raise GeminiClientError(str(exc)) from exc
 
-        self._client = genai.Client(api_key=key)
+        self._client = genai.Client(
+            api_key=key, http_options=types.HttpOptions(timeout=REQUEST_TIMEOUT_MS)
+        )
         self._model_name = model_name
 
         tools = None

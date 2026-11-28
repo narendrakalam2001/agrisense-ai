@@ -65,6 +65,13 @@ AGRICULTURE_KEYWORDS = frozenset(
 )
 
 
+def _gemini_failure_message(exc: Exception) -> str:
+    """Return a short, user-facing message for a failed Gemini call."""
+    if "timeout" in type(exc).__name__.lower():
+        return "Gemini chat call failed: the model took too long to respond. Please try again."
+    return f"Gemini chat call failed: {exc}"
+
+
 class ChatbotError(Exception):
     """Raised for unrecoverable chatbot errors (not off-topic refusals)."""
 
@@ -373,7 +380,7 @@ class KisanSaathiChatbot:
         try:
             response = chat.send_message(user_message)
         except Exception as exc:  # noqa: BLE001
-            raise ChatbotError(f"Gemini chat call failed: {exc}") from exc
+            raise ChatbotError(_gemini_failure_message(exc)) from exc
 
         # Handle function calls. Newer Gemini models may chain several tool
         # calls (e.g. disease_lookup -> treatment_retriever), so loop for a
@@ -396,7 +403,10 @@ class KisanSaathiChatbot:
                 tool_responses.append(
                     types.Part.from_function_response(name=fc.name, response=result)
                 )
-            response = chat.send_message(tool_responses)
+            try:
+                response = chat.send_message(tool_responses)
+            except Exception as exc:  # noqa: BLE001
+                raise ChatbotError(_gemini_failure_message(exc)) from exc
 
         reply_text = (response.text or "").strip()
         if not reply_text:

@@ -24,6 +24,7 @@ agriculture as required by the project brief.
 from __future__ import annotations
 
 import json
+import time
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -49,6 +50,11 @@ MAX_TOOL_ROUNDS = 4
 # a turn, try these models in order. Only used before any tool call has happened,
 # so a conversation never switches model in the middle of a tool chain.
 FALLBACK_MODELS = ("gemini-3.1-flash-lite", "gemini-flash-latest")
+
+# Overall time budget for one chat turn (seconds). No new Gemini call is started once
+# it is spent, so the API returns a clean error instead of being killed by the host
+# (AWS Lambda would answer 502 when its own timeout hits first).
+TURN_BUDGET_SECONDS = 45.0
 GEMINI_MODEL_NAME = "gemini-3.5-flash"
 
 # Keyword-based domain guardrail. Anything scoring zero hits is treated as
@@ -381,6 +387,7 @@ class KisanSaathiChatbot:
         detection = detect_language(user_message)
         logger.info("User message language detected: %s", detection.language.value)
 
+        deadline = time.monotonic() + TURN_BUDGET_SECONDS
         chat = self._gemini_client.start_chat(history=self.memory.as_gemini_history())
 
         try:
@@ -390,6 +397,8 @@ class KisanSaathiChatbot:
                 raise ChatbotError(_gemini_failure_message(exc)) from exc
             response = None
             for fallback_model in FALLBACK_MODELS:
+                if time.monotonic() >= deadline:
+                    break
                 try:
                     chat = self._gemini_client.start_chat(
                         history=self.memory.as_gemini_history(), model_name=fallback_model
@@ -416,6 +425,11 @@ class KisanSaathiChatbot:
             ]
             if not function_calls:
                 break
+
+            if time.monotonic() >= deadline:
+                raise ChatbotError(
+                    "Gemini chat call failed: the model took too long to respond. Please try again."
+                )
 
             tool_responses = []
             for fc in function_calls:

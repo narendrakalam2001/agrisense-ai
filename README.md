@@ -100,7 +100,7 @@ The FastAPI backend runs on **AWS Lambda** as a **container image** and is expos
 |---|---|
 | Compute | AWS Lambda, container image, `x86_64`, Python 3.11 base image |
 | Region | `ap-southeast-2` (Sydney) |
-| Memory / timeout | 1536 MB / 30 s |
+| Memory / timeout | 1536 MB / 90 s |
 | Handler | `serving.api.handler` (FastAPI wrapped with [Mangum](https://github.com/jordaneremieff/mangum)) |
 | Image registry | Amazon ECR · image size **323 MB** |
 | Public endpoint | Lambda Function URL, auth type `NONE`; CORS is handled by FastAPI, not by the Function URL |
@@ -614,7 +614,7 @@ External services (Gemini, OpenWeatherMap, the embedding model download) are moc
 - **Weakest class.** The lowest per-class F1 is 0.8847 — see `models/model_card.json` for which class. Low-confidence results should be re-photographed or referred to an extension officer.
 - **Mock tools.** `market_price` and `nearby_store_finder` return mock data.
 - **Lite build on AWS.** The Lambda deployment has no Grad-CAM, and retrieval uses TF-IDF instead of embeddings, so wording-heavy follow-up questions may retrieve less precisely than the full build. The endpoint is public (auth `NONE`) and protected only by reserved concurrency and a spend limit.
-- **Chat latency.** `/chat` took about 13 s in a warm Lambda test because Gemini makes several calls per answer; the Lambda timeout is 30 s.
+- **Chat latency.** `/chat` took about 13 s in a warm Lambda test because Gemini makes several calls per answer; the chat turn has a 45 s time budget and the Lambda timeout is 90 s.
 - **Connectivity.** Detection runs locally, but the chatbot (Gemini) and weather module need internet. A fully offline mode (TFLite on-device) is a roadmap item.
 - **Not a replacement** for agricultural extension officers.
 
@@ -627,7 +627,7 @@ External services (Gemini, OpenWeatherMap, the embedding model download) are moc
 | `Unrecognized keyword arguments passed to Dense: {'quantization_config': None}` when loading the `.h5` | Model saved by a newer Keras build (e.g. on Kaggle); the legacy H5 loader is strict | `python scripts/fix_model_compat.py` — once per downloaded `.h5` |
 | `Your currently installed version of Keras is Keras 3, but this is not yet supported in Transformers` during ingestion | `sentence-transformers` needs the `tf-keras` shim | `pip install "tf-keras==2.16.0" --no-deps` — **not** a bare `pip install tf-keras` (the latest release drags in TensorFlow 2.21 + NumPy 2 and breaks ChromaDB / Streamlit) |
 | `404 NOT_FOUND ... model ... is no longer available` | Google retired the Gemini model | Update `DEFAULT_GEMINI_MODEL` in `src/llm_client.py` and `GEMINI_MODEL_NAME` in `src/chatbot.py` |
-| `503 UNAVAILABLE ... high demand` | Temporary Gemini overload (Google side) | The chat client already retries twice (2 s, then 4 s); if it still fails, try again in a minute |
+| `503 UNAVAILABLE ... high demand` | Temporary Gemini overload (Google side) | The chat client retries once after 2 s, then falls back to other Gemini models within a 45 s budget; if it still fails, try again in a minute |
 | `400 INVALID_ARGUMENT ... missing a thought_signature in functionCall parts` on `/chat` | Old `google-genai==0.3.0` drops Gemini 3 thought signatures during tool calling | Use `google-genai>=1.x` (the Lambda image pins `1.75.0`); tool results are sent with `types.Part.from_function_response` |
 | `/chat` answers "Maaf kijiye, main abhi jawab nahi de saka" | The model asked for another tool call and the loop stopped | Fixed by the multi-round tool loop in `src/chatbot.py` |
 | Lambda still runs the old code after `docker push` | Lambda pins the image by digest | Console → Code → **Deploy new image** and select the new `:latest` |
@@ -644,7 +644,7 @@ External services (Gemini, OpenWeatherMap, the embedding model download) are moc
 - [ ] **Indian-crop coverage** (rice, wheat, cotton, …) and **in-field photo** validation
 - [ ] **Real knowledge base** — ICAR / State Agriculture Department PDFs; live mandi prices (Agmarknet); real store directory
 - [ ] **Camera capture, voice input, PDF report, WhatsApp share, photo examples** in the portal
-- [x] Retry for transient Gemini errors (429 / 5xx, two retries)
+- [x] Retry, model fallback and a time budget for transient Gemini errors (429 / 5xx)
 - [ ] FastAPI lifespan handlers
 - [ ] **MLflow experiment tracking** and **PSI drift monitoring** on prediction distributions
 - [ ] **Offline mode** — TFLite on device · React Native app

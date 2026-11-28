@@ -21,13 +21,13 @@ logger = configure_logging(__name__)
 # Gemini sometimes answers 503 "high demand" / 429 / 5xx for a moment. These are
 # transient, so the chat session retries a couple of times before giving up.
 TRANSIENT_STATUS_CODES = frozenset({429, 500, 503, 504})
-MAX_RETRIES = 2
+MAX_RETRIES = 1
 RETRY_DELAY_SECONDS = 2.0
 
 # Per-request HTTP timeout (milliseconds). Without it a stalled Gemini call can
 # hang until the host kills the request (AWS Lambda: 502 after the function
 # timeout). A timeout fails fast with a clear error instead.
-REQUEST_TIMEOUT_MS = 25_000
+REQUEST_TIMEOUT_MS = 20_000
 
 DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
 

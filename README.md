@@ -524,7 +524,7 @@ curl http://localhost:8000/diseases                       # sorted list of all 3
 | `market_price` | Mandi price per quintal | **Mock data** |
 | `nearby_store_finder` | Nearby agri-input stores | **Mock data** |
 
-**Guardrail:** a keyword-based domain filter refuses non-agriculture questions *before* the LLM is called. **Memory:** the last 10 messages. **Model:** `gemini-3.8-flash` through the `google-genai` SDK (native function calling; Gemini can chain several tool calls, so the loop runs up to `MAX_TOOL_ROUNDS` = 4 rounds). The keyword guardrail only knows English and some Hinglish words, so Hindi spellings such as `tamatar` or `patton` may be refused as off-topic.
+**Guardrail:** a keyword-based domain filter refuses non-agriculture questions *before* the LLM is called. **Memory:** the last 10 messages. **Model:** `gemini-3.5-flash` (with `gemini-3.1-flash-lite` and `gemini-flash-latest` as fallbacks when it is overloaded) through the `google-genai` SDK (native function calling; Gemini can chain several tool calls, so the loop runs up to `MAX_TOOL_ROUNDS` = 4 rounds). The keyword guardrail only knows English and some Hinglish words, so Hindi spellings such as `tamatar` or `patton` may be refused as off-topic.
 
 ---
 

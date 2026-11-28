@@ -1,0 +1,11 @@
+# Force a light theme so the dashboard text stays readable.
+# frontend/app.py paints white / cream cards but does not set a text colour,
+# so Streamlit's dark theme (browser dark mode) made the text invisible.
+# Colours match the palette used in frontend/app.py.
+
+[theme]
+base = "light"
+primaryColor = "#2E7D32"
+backgroundColor = "#FAFAF0"
+secondaryBackgroundColor = "#EEF3E2"
+textColor = "#1B1B1B"

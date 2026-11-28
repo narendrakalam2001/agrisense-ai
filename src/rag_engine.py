@@ -20,9 +20,16 @@ from pathlib import Path
 
 from src.config import CHROMADB_DIR, KNOWLEDGE_BASE_DIR, configure_logging
 
-# chromadb / sentence-transformers are imported lazily inside ``RAGEngine`` so the
-# lite (AWS Lambda) build can run without them. Set AGRISENSE_LITE=1 to use the
-# in-memory TF-IDF retriever instead of ChromaDB.
+# chromadb is imported at module level when available (full build, tests). The lite
+# AWS Lambda image does not install it, so a missing package is tolerated here and
+# AGRISENSE_LITE=1 switches RAGEngine to the in-memory TF-IDF retriever instead.
+try:
+    import chromadb
+    from chromadb.utils import embedding_functions
+except ImportError:  # lite build: chromadb is not installed
+    chromadb = None
+    embedding_functions = None
+
 COLLECTION_NAME = "agrisense_knowledge_base"
 
 logger = configure_logging(__name__)
@@ -102,8 +109,11 @@ class RAGEngine:
             logger.info("Lite RAG: TF-IDF index built over %d chunks.", len(self._retriever.documents))
             return
 
-        import chromadb
-        from chromadb.utils import embedding_functions
+        if chromadb is None or embedding_functions is None:
+            raise ImportError(
+                "chromadb is not installed. Install requirements.txt, or set "
+                "AGRISENSE_LITE=1 to use the TF-IDF retriever."
+            )
 
         from src.knowledge_ingestor import EMBEDDING_MODEL_NAME, IngestionError, ingest_all
 

@@ -15,6 +15,7 @@ Run in Docker: see Dockerfile (uses the same command, no --reload).
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Optional
@@ -25,11 +26,17 @@ from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-from src.config import KNOWLEDGE_BASE_DIR, MODEL_H5_PATH, configure_logging
+from src.config import KNOWLEDGE_BASE_DIR, configure_logging
 from src.chatbot import ChatbotError, KisanSaathiChatbot
 from src.llm_advisor import LLMAdvisorError, build_fallback_explanation, explain_treatment_plan
 from src.rag_engine import RAGEngine, RAGEngineError
-from services.detection_service import DetectionService, DetectionServiceError
+
+# AGRISENSE_LITE=1 -> TFLite + TF-IDF build (AWS Lambda). Default -> full TF/Chroma build.
+if os.getenv("AGRISENSE_LITE") == "1":
+    from services.lite_detection_service import LiteDetectionService as DetectionService
+    from services.lite_detection_service import DetectionServiceError
+else:
+    from services.detection_service import DetectionService, DetectionServiceError
 
 logger = configure_logging(__name__, log_filename="api.log")
 
@@ -238,3 +245,15 @@ def list_diseases() -> list[str]:
         raise HTTPException(status_code=503, detail="Knowledge base files not found.")
     disease_info = json.loads(info_path.read_text(encoding="utf-8"))
     return sorted(disease_info.keys())
+
+
+# ---------------------------------------------------------------------------
+# AWS Lambda entrypoint — Mangum translates Lambda Function URL events <-> ASGI.
+# Lambda handler string: "serving.api.handler"
+# ---------------------------------------------------------------------------
+try:
+    from mangum import Mangum
+
+    handler = Mangum(app, lifespan="auto")
+except ImportError:  # mangum isn't installed locally / on Render — that's fine
+    handler = None

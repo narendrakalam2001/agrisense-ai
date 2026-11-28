@@ -199,9 +199,11 @@ def configure_logging(name: str, log_filename: str | None = None) -> logging.Log
     console_handler.setFormatter(fmt)
     logger.addHandler(console_handler)
 
-    file_name = log_filename or f"{name.replace('.', '_')}.log"
-    file_handler = logging.FileHandler(LOGS_DIR / file_name, encoding="utf-8")
-    file_handler.setFormatter(fmt)
-    logger.addHandler(file_handler)
+    # Lambda's filesystem is read-only: log to stdout only (-> CloudWatch).
+    if not os.getenv("AWS_LAMBDA_FUNCTION_NAME"):
+        file_name = log_filename or f"{name.replace('.', '_')}.log"
+        file_handler = logging.FileHandler(LOGS_DIR / file_name, encoding="utf-8")
+        file_handler.setFormatter(fmt)
+        logger.addHandler(file_handler)
 
     return logger

@@ -16,7 +16,7 @@ chromadb==0.5.5
 sentence-transformers==3.0.1
 pypdf==4.3.1
 reportlab==4.2.2
-google-genai==0.3.0
+google-genai==1.75.0
 requests==2.32.3
 langchain==0.2.11
 langchain-community==0.2.10

@@ -126,8 +126,10 @@ class GeminiChatClient:
                 system_instruction=system_instruction, tools=tools
             )
 
-    def start_chat(self, history: list[dict] | None = None) -> GeminiChatSession:
+    def start_chat(
+        self, history: list[dict] | None = None, model_name: str | None = None
+    ) -> GeminiChatSession:
         chat = self._client.chats.create(
-            model=self._model_name, config=self._config, history=history or []
+            model=model_name or self._model_name, config=self._config, history=history or []
         )
         return GeminiChatSession(chat)

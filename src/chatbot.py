@@ -30,6 +30,7 @@ from datetime import datetime, timezone
 from enum import Enum
 
 from src.config import configure_logging
+from src.llm_client import TRANSIENT_STATUS_CODES
 from src.rag_engine import RAGEngine, RAGEngineError
 from src.translator import DetectedLanguage, detect_language
 from src.weather_service import (
@@ -43,6 +44,11 @@ logger = configure_logging(__name__)
 
 MAX_CONVERSATION_TURNS = 10
 MAX_TOOL_ROUNDS = 4
+
+# If the main model keeps answering 429 / 5xx ("high demand") on the first call of
+# a turn, try these models in order. Only used before any tool call has happened,
+# so a conversation never switches model in the middle of a tool chain.
+FALLBACK_MODELS = ("gemini-3.1-flash-lite", "gemini-flash-latest")
 GEMINI_MODEL_NAME = "gemini-3.5-flash"
 
 # Keyword-based domain guardrail. Anything scoring zero hits is treated as
@@ -380,7 +386,21 @@ class KisanSaathiChatbot:
         try:
             response = chat.send_message(user_message)
         except Exception as exc:  # noqa: BLE001
-            raise ChatbotError(_gemini_failure_message(exc)) from exc
+            if getattr(exc, "code", None) not in TRANSIENT_STATUS_CODES:
+                raise ChatbotError(_gemini_failure_message(exc)) from exc
+            response = None
+            for fallback_model in FALLBACK_MODELS:
+                try:
+                    chat = self._gemini_client.start_chat(
+                        history=self.memory.as_gemini_history(), model_name=fallback_model
+                    )
+                    response = chat.send_message(user_message)
+                    logger.warning("Main model unavailable; answered with %s.", fallback_model)
+                    break
+                except Exception:  # noqa: BLE001 - try the next fallback
+                    logger.warning("Fallback model %s also failed.", fallback_model)
+            if response is None:
+                raise ChatbotError(_gemini_failure_message(exc)) from exc
 
         # Handle function calls. Newer Gemini models may chain several tool
         # calls (e.g. disease_lookup -> treatment_retriever), so loop for a

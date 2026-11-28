@@ -627,7 +627,7 @@ External services (Gemini, OpenWeatherMap, the embedding model download) are moc
 | `Unrecognized keyword arguments passed to Dense: {'quantization_config': None}` when loading the `.h5` | Model saved by a newer Keras build (e.g. on Kaggle); the legacy H5 loader is strict | `python scripts/fix_model_compat.py` — once per downloaded `.h5` |
 | `Your currently installed version of Keras is Keras 3, but this is not yet supported in Transformers` during ingestion | `sentence-transformers` needs the `tf-keras` shim | `pip install "tf-keras==2.16.0" --no-deps` — **not** a bare `pip install tf-keras` (the latest release drags in TensorFlow 2.21 + NumPy 2 and breaks ChromaDB / Streamlit) |
 | `404 NOT_FOUND ... model ... is no longer available` | Google retired the Gemini model | Update `DEFAULT_GEMINI_MODEL` in `src/llm_client.py` and `GEMINI_MODEL_NAME` in `src/chatbot.py` |
-| `503 UNAVAILABLE ... high demand` | Temporary Gemini overload | Retry; retry-with-backoff is on the roadmap |
+| `503 UNAVAILABLE ... high demand` | Temporary Gemini overload (Google side) | The chat client already retries twice (2 s, then 4 s); if it still fails, try again in a minute |
 | `400 INVALID_ARGUMENT ... missing a thought_signature in functionCall parts` on `/chat` | Old `google-genai==0.3.0` drops Gemini 3 thought signatures during tool calling | Use `google-genai>=1.x` (the Lambda image pins `1.75.0`); tool results are sent with `types.Part.from_function_response` |
 | `/chat` answers "Maaf kijiye, main abhi jawab nahi de saka" | The model asked for another tool call and the loop stopped | Fixed by the multi-round tool loop in `src/chatbot.py` |
 | Lambda still runs the old code after `docker push` | Lambda pins the image by digest | Console → Code → **Deploy new image** and select the new `:latest` |
@@ -644,7 +644,8 @@ External services (Gemini, OpenWeatherMap, the embedding model download) are moc
 - [ ] **Indian-crop coverage** (rice, wheat, cotton, …) and **in-field photo** validation
 - [ ] **Real knowledge base** — ICAR / State Agriculture Department PDFs; live mandi prices (Agmarknet); real store directory
 - [ ] **Camera capture, voice input, PDF report, WhatsApp share, photo examples** in the portal
-- [ ] **Retry / backoff** for Gemini calls; FastAPI lifespan handlers
+- [x] Retry for transient Gemini errors (429 / 5xx, two retries)
+- [ ] FastAPI lifespan handlers
 - [ ] **MLflow experiment tracking** and **PSI drift monitoring** on prediction distributions
 - [ ] **Offline mode** — TFLite on device · React Native app
 - [ ] Drone field scanning · IoT soil-sensor integration

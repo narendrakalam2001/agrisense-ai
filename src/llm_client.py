@@ -12,9 +12,17 @@ shape — doesn't need to know which SDK generation is underneath.
 
 from __future__ import annotations
 
+import time
+
 from src.config import GEMINI_API_KEY, configure_logging, require_api_key
 
 logger = configure_logging(__name__)
+
+# Gemini sometimes answers 503 "high demand" / 429 / 5xx for a moment. These are
+# transient, so the chat session retries a couple of times before giving up.
+TRANSIENT_STATUS_CODES = frozenset({429, 500, 503, 504})
+MAX_RETRIES = 2
+RETRY_DELAY_SECONDS = 2.0
 
 DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
 
@@ -31,7 +39,20 @@ class GeminiChatSession:
         self._chat = chat
 
     def send_message(self, message):
-        return self._chat.send_message(message)
+        for attempt in range(MAX_RETRIES + 1):
+            try:
+                return self._chat.send_message(message)
+            except Exception as exc:  # noqa: BLE001 - only transient API errors are retried
+                code = getattr(exc, "code", None)
+                if code in TRANSIENT_STATUS_CODES and attempt < MAX_RETRIES:
+                    delay = RETRY_DELAY_SECONDS * (attempt + 1)
+                    logger.warning(
+                        "Gemini returned %s; retrying in %.1fs (attempt %d/%d).",
+                        code, delay, attempt + 1, MAX_RETRIES,
+                    )
+                    time.sleep(delay)
+                    continue
+                raise
 
 
 class GeminiTextClient:

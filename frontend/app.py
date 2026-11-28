@@ -314,13 +314,15 @@ def render_chatbot() -> None:
     cols = st.columns(len(suggested_questions))
     for col, q in zip(cols, suggested_questions):
         if col.button(q):
-            st.session_state.chat_history.append(("user", q))
+            st.session_state.pending_prompt = q
 
     for role, content in st.session_state.chat_history:
         with st.chat_message("user" if role == "user" else "assistant", avatar="🧑‍🌾" if role == "user" else "🌱"):
             st.write(content)
 
-    user_input = st.chat_input(t("Type your question...", "अपना सवाल लिखें..."))
+    typed_input = st.chat_input(t("Type your question...", "अपना सवाल लिखें..."))
+    # A clicked suggestion is processed exactly like a typed question.
+    user_input = st.session_state.pop("pending_prompt", None) or typed_input
     if user_input:
         st.session_state.chat_history.append(("user", user_input))
         with st.chat_message("user", avatar="🧑‍🌾"):

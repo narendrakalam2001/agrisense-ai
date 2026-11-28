@@ -11,6 +11,7 @@
 [![ChromaDB](https://img.shields.io/badge/RAG-ChromaDB-5D4037.svg)](https://www.trychroma.com)
 [![Gemini](https://img.shields.io/badge/LLM-Gemini%203.8%20Flash-4285F4.svg)](https://ai.google.dev)
 [![Docker](https://img.shields.io/badge/Docker-Ready-blue.svg)](https://docker.com)
+[![AWS Lambda](https://img.shields.io/badge/AWS-Lambda%20(live%20API)-FF9900.svg)](#-aws-lambda-deployment-live-api)
 [![Tests](https://img.shields.io/badge/Tests-85%20passed-brightgreen.svg)](#-test-coverage)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
@@ -76,12 +77,75 @@ Per-class precision / recall / F1 for **all 38 classes** (including the weakest)
 | Service | URL |
 |---|---|
 | 🌾 **Farmer Portal (Streamlit)** |[https://agrisense-ai-dashboard.streamlit.app](https://agrisense-ai-dashboard.streamlit.app) |
-| 🚀 **FastAPI (Swagger UI)** | Hosted deployment is not available. Local / Docker: `python scripts/run_api.py` → `http://localhost:8000/docs` (The Render Blueprint is included in the repository, but a plan with at least 2 GB RAM is required) |
+| 🚀 **FastAPI (Swagger UI) — AWS Lambda** | [https://27u3kfls57iudbbzpnpneochwy0faytk.lambda-url.ap-southeast-2.on.aws/docs](https://27u3kfls57iudbbzpnpneochwy0faytk.lambda-url.ap-southeast-2.on.aws/docs) · health check: [`/health`](https://27u3kfls57iudbbzpnpneochwy0faytk.lambda-url.ap-southeast-2.on.aws/health) · see [AWS Lambda Deployment](#-aws-lambda-deployment-live-api) |
+| 🖥️ **FastAPI — local / Docker** | `python scripts/run_api.py` → `http://localhost:8000/docs` (full build with Grad-CAM; the Render Blueprint is also included, but it needs a plan with at least 2 GB RAM) |
 | 📓 **EDA Notebook** | [notebooks/agrisense_ai_eda.ipynb](notebooks/agrisense_ai_eda.ipynb) |
 | 🧠 **Model Card** | [models/model_card.json](models/model_card.json) |
 
 
-> ⚠️ Render free tier: the API sleeps when idle — the first request may take 30–60 seconds (cold start).
+> ⚠️ AWS Lambda cold start: ~1–5 s on the first request after the function has been idle (CloudWatch `Init Duration`, see [measured numbers](#-aws-lambda-deployment-live-api)). Later requests are fast.
+
+---
+
+## 🌍 AWS Lambda Deployment (Live API)
+
+The FastAPI backend runs on **AWS Lambda** as a **container image** and is exposed through a **Lambda Function URL** (the Streamlit portal stays hosted where it already is and does not call this API).
+
+- **Swagger UI:** [https://27u3kfls57iudbbzpnpneochwy0faytk.lambda-url.ap-southeast-2.on.aws/docs](https://27u3kfls57iudbbzpnpneochwy0faytk.lambda-url.ap-southeast-2.on.aws/docs)
+- **Endpoints:** `/health` · `/detect` · `/chat` · `/disease/{class_name}` · `/diseases`
+
+### Setup
+
+| Item | Value |
+|---|---|
+| Compute | AWS Lambda, container image, `x86_64`, Python 3.11 base image |
+| Region | `ap-southeast-2` (Sydney) |
+| Memory / timeout | 1536 MB / 30 s |
+| Handler | `serving.api.handler` (FastAPI wrapped with [Mangum](https://github.com/jordaneremieff/mangum)) |
+| Image registry | Amazon ECR · image size **323 MB** |
+| Public endpoint | Lambda Function URL, auth type `NONE`; CORS is handled by FastAPI, not by the Function URL |
+| Secrets | `GEMINI_API_KEY`, `OPENWEATHERMAP_API_KEY` are Lambda environment variables (never baked into the image) |
+| Logs | Amazon CloudWatch Logs |
+| Cost guardrails | Reserved concurrency = 5 · monthly spend limit $20 · AWS Budgets alert at $1/month |
+
+**AWS services used:** Lambda · ECR · Function URL · CloudWatch · Budgets · IAM
+
+### Lite build
+
+The image is built from [`Dockerfile.lambda`](Dockerfile.lambda) with [`requirements-lambda.txt`](requirements-lambda.txt) and runs with `AGRISENSE_LITE=1`. The full `Dockerfile` (TensorFlow + ChromaDB) is unchanged and is used when `AGRISENSE_LITE` is not set.
+
+| | Full build (local / Render) | Lite build (AWS Lambda) |
+|---|---|---|
+| Inference | TensorFlow / Keras `.h5` | TFLite model through `ai-edge-litert` |
+| Treatment-plan retrieval | ChromaDB + `all-MiniLM-L6-v2` (PyTorch) | NumPy TF-IDF search over the same knowledge base (`src/lite_retriever.py`) |
+| Grad-CAM | Yes | **No** (TFLite exposes no gradients), so `gradcam_image_base64` is `null` |
+| Image | several GB | 323 MB (ECR) |
+
+### Measured numbers (CloudWatch, 1536 MB)
+
+| Metric | Observed |
+|---|---|
+| Cold start (CloudWatch `Init Duration`) | ~1–5 s |
+| `/health` (warm) | about 90 ms |
+| `/detect` | about 4 s on a request made right after a cold start |
+| `/chat` (warm) | about 13 s, because the Gemini tool-calling loop makes several model calls |
+| Peak memory used | 161–224 MB |
+
+These are single observations, not a benchmark.
+
+### Updating the deployment
+
+```bash
+docker build --platform linux/amd64 --provenance=false -f Dockerfile.lambda -t agrisense-api .
+aws ecr get-login-password --region ap-southeast-2 | docker login --username AWS --password-stdin <ACCOUNT_ID>.dkr.ecr.ap-southeast-2.amazonaws.com
+docker tag agrisense-api:latest <ACCOUNT_ID>.dkr.ecr.ap-southeast-2.amazonaws.com/agrisense-api:latest
+docker push <ACCOUNT_ID>.dkr.ecr.ap-southeast-2.amazonaws.com/agrisense-api:latest
+# then: Lambda console → agrisense-api → Code → Deploy new image → pick the new :latest
+```
+
+Lambda pins the image by digest, so pushing a new `:latest` does not change the function until you deploy the new image.
+
+> Never commit `.env`. On Lambda the two API keys live only in the function's environment variables.
 
 ---
 
@@ -215,6 +279,7 @@ agrisense-ai/
 │   ├── model_evaluation.py           # Accuracy, top-5, per-class P/R/F1, confusion matrix, model card
 │   ├── grad_cam.py                   # Grad-CAM heatmap + overlay
 │   ├── knowledge_ingestor.py         # PDF + JSON → chunks → ChromaDB
+│   ├── lite_retriever.py             # NumPy TF-IDF retriever used by the Lambda lite build (no ChromaDB)
 │   ├── rag_engine.py                 # Treatment plan retrieval (exact JSON + semantic context)
 │   ├── llm_client.py                 # Thin wrapper over the google-genai SDK
 │   ├── llm_advisor.py                # Gemini explanation of a treatment plan (+ template fallback)
@@ -226,7 +291,8 @@ agrisense-ai/
 │   └── api.py                        # FastAPI: /detect /chat /disease/{name} /diseases /health
 │
 ├── services/
-│   └── detection_service.py          # Loads the model once; inference + Grad-CAM (class names from model card)
+│   ├── detection_service.py          # Loads the model once; inference + Grad-CAM (class names from model card)
+│   └── lite_detection_service.py     # TFLite inference via ai-edge-litert (AWS Lambda lite build, no Grad-CAM)
 │
 ├── frontend/
 │   └── app.py                        # Streamlit farmer portal (5 screens)
@@ -262,7 +328,9 @@ agrisense-ai/
 │   └── screenshots/                  # portal screens + test coverage
 │
 ├── .github/workflows/ci.yml          # pytest → model-size check → Docker build
-├── Dockerfile                        # FastAPI image
+├── Dockerfile                        # FastAPI image (full build)
+├── Dockerfile.lambda                 # Lite image for AWS Lambda (container image, handler serving.api.handler)
+├── requirements-lambda.txt           # Lite dependencies (no TensorFlow / PyTorch / ChromaDB)
 ├── render.yaml                       # Render.com blueprint
 ├── requirements.txt
 ├── pytest.ini
@@ -423,6 +491,8 @@ Response shape (values illustrative):
 ```
 `400` for an unreadable image · `503` if the model is not loaded.
 
+> On the AWS Lambda lite build `gradcam_image_base64` is `null` (no Grad-CAM). To try the live API, use the Swagger UI at the [Lambda URL](#-aws-lambda-deployment-live-api).
+
 ### POST /chat — Kisan Saathi
 
 ```bash
@@ -433,7 +503,7 @@ curl -X POST http://localhost:8000/chat \
 ```json
 {"reply": "..."}
 ```
-Each `conversation_id` gets its own in-memory session (last 10 messages). Sessions are not persisted across API restarts.
+Each `conversation_id` gets its own in-memory session (last 10 messages). Sessions are not persisted across API restarts. On AWS Lambda the memory lives inside one execution environment, so a follow-up request may land on a fresh one and lose earlier turns.
 
 ### GET /disease/{class_name} · GET /diseases
 
@@ -454,7 +524,7 @@ curl http://localhost:8000/diseases                       # sorted list of all 3
 | `market_price` | Mandi price per quintal | **Mock data** |
 | `nearby_store_finder` | Nearby agri-input stores | **Mock data** |
 
-**Guardrail:** a keyword-based domain filter refuses non-agriculture questions *before* the LLM is called. **Memory:** the last 10 messages. **Model:** `gemini-3.8-flash` through the `google-genai` SDK (native function calling).
+**Guardrail:** a keyword-based domain filter refuses non-agriculture questions *before* the LLM is called. **Memory:** the last 10 messages. **Model:** `gemini-3.8-flash` through the `google-genai` SDK (native function calling; Gemini can chain several tool calls, so the loop runs up to `MAX_TOOL_ROUNDS` = 4 rounds). The keyword guardrail only knows English and some Hinglish words, so Hindi spellings such as `tamatar` or `patton` may be refused as off-topic.
 
 ---
 
@@ -515,7 +585,7 @@ External services (Gemini, OpenWeatherMap, the embedding model download) are moc
 | Quality | Type hints + Google-style docstrings · `logging` module · env-based secrets · custom exceptions |
 | Testing | 85 pytest tests, external services mocked |
 | CI | GitHub Actions: pytest → model-size check → Docker build |
-| Deployment | Dockerfile · Render blueprint · Streamlit Cloud (planned) |
+| Deployment | Dockerfile · **AWS Lambda (container image + Function URL)** · Render blueprint · Streamlit Cloud |
 
 ---
 
@@ -543,6 +613,8 @@ External services (Gemini, OpenWeatherMap, the embedding model download) are moc
 - **Optimistic metrics.** The Kaggle "Augmented" set is produced by offline augmentation, so near-duplicate leaves across its train/valid splits cannot be ruled out; in addition, validation and test halves are carved from `valid/` with `take`/`skip` on a locally-shuffled pipeline, so a small boundary overlap between them is possible. Treat **98.44 %** as an upper bound, not a field-accuracy claim. A strict file-level split is on the roadmap.
 - **Weakest class.** The lowest per-class F1 is 0.8847 — see `models/model_card.json` for which class. Low-confidence results should be re-photographed or referred to an extension officer.
 - **Mock tools.** `market_price` and `nearby_store_finder` return mock data.
+- **Lite build on AWS.** The Lambda deployment has no Grad-CAM, and retrieval uses TF-IDF instead of embeddings, so wording-heavy follow-up questions may retrieve less precisely than the full build. The endpoint is public (auth `NONE`) and protected only by reserved concurrency and a spend limit.
+- **Chat latency.** `/chat` took about 13 s in a warm Lambda test because Gemini makes several calls per answer; the Lambda timeout is 30 s.
 - **Connectivity.** Detection runs locally, but the chatbot (Gemini) and weather module need internet. A fully offline mode (TFLite on-device) is a roadmap item.
 - **Not a replacement** for agricultural extension officers.
 
@@ -556,6 +628,10 @@ External services (Gemini, OpenWeatherMap, the embedding model download) are moc
 | `Your currently installed version of Keras is Keras 3, but this is not yet supported in Transformers` during ingestion | `sentence-transformers` needs the `tf-keras` shim | `pip install "tf-keras==2.16.0" --no-deps` — **not** a bare `pip install tf-keras` (the latest release drags in TensorFlow 2.21 + NumPy 2 and breaks ChromaDB / Streamlit) |
 | `404 NOT_FOUND ... model ... is no longer available` | Google retired the Gemini model | Update `DEFAULT_GEMINI_MODEL` in `src/llm_client.py` and `GEMINI_MODEL_NAME` in `src/chatbot.py` |
 | `503 UNAVAILABLE ... high demand` | Temporary Gemini overload | Retry; retry-with-backoff is on the roadmap |
+| `400 INVALID_ARGUMENT ... missing a thought_signature in functionCall parts` on `/chat` | Old `google-genai==0.3.0` drops Gemini 3 thought signatures during tool calling | Use `google-genai>=1.x` (the Lambda image pins `1.75.0`); tool results are sent with `types.Part.from_function_response` |
+| `/chat` answers "Maaf kijiye, main abhi jawab nahi de saka" | The model asked for another tool call and the loop stopped | Fixed by the multi-round tool loop in `src/chatbot.py` |
+| Lambda still runs the old code after `docker push` | Lambda pins the image by digest | Console → Code → **Deploy new image** and select the new `:latest` |
+| `explicit deny in a service control policy` on ECR / Lambda | The AWS project is restricted to one region (here Sydney `ap-southeast-2`) | Create the ECR repo and Lambda in the allowed region |
 | `Failed to send telemetry event ... capture()` | ChromaDB telemetry client mismatch | Harmless — ignore |
 | `/health` returns `"status": "degraded"` | Model or RAG failed to load | Check `logs/api.log`; confirm the three files in `models/` and that ingestion has run |
 
@@ -572,7 +648,10 @@ External services (Gemini, OpenWeatherMap, the embedding model download) are moc
 - [ ] **MLflow experiment tracking** and **PSI drift monitoring** on prediction distributions
 - [ ] **Offline mode** — TFLite on device · React Native app
 - [ ] Drone field scanning · IoT soil-sensor integration
-- [ ] Deploy API (Render) and portal (Streamlit Cloud / Hugging Face Spaces)
+- [x] Deploy API on AWS Lambda (container image + Function URL)
+- [x] Deploy portal (Streamlit Cloud)
+- [ ] Lambda hardening: least-privilege execution role, API Gateway / throttling, CI/CD push to ECR
+- [ ] Add Hindi (Devanagari and common Hinglish) terms to the chatbot keyword guardrail; reduce `/chat` latency
 
 ---
 

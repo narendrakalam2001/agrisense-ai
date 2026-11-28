@@ -42,7 +42,8 @@ from src.weather_service import (
 logger = configure_logging(__name__)
 
 MAX_CONVERSATION_TURNS = 10
-GEMINI_MODEL_NAME = "gemini-3.8-flash"
+MAX_TOOL_ROUNDS = 4
+GEMINI_MODEL_NAME = "gemini-3.5-flash"
 
 # Keyword-based domain guardrail. Anything scoring zero hits is treated as
 # off-topic. Deliberately broad (crops, pests, weather, farming inputs,
@@ -374,20 +375,26 @@ class KisanSaathiChatbot:
         except Exception as exc:  # noqa: BLE001
             raise ChatbotError(f"Gemini chat call failed: {exc}") from exc
 
-        # Handle a (single round of) function call(s) if the model requested one.
-        candidate = response.candidates[0]
-        function_calls = [
-            part.function_call
-            for part in candidate.content.parts
-            if getattr(part, "function_call", None)
-        ]
+        # Handle function calls. Newer Gemini models may chain several tool
+        # calls (e.g. disease_lookup -> treatment_retriever), so loop for a
+        # bounded number of rounds until the model returns plain text.
+        from google.genai import types
 
-        if function_calls:
+        for _ in range(MAX_TOOL_ROUNDS):
+            candidate = response.candidates[0]
+            function_calls = [
+                part.function_call
+                for part in candidate.content.parts
+                if getattr(part, "function_call", None)
+            ]
+            if not function_calls:
+                break
+
             tool_responses = []
             for fc in function_calls:
                 result = self._execute_tool_call(fc)
                 tool_responses.append(
-                    {"function_response": {"name": fc.name, "response": result}}
+                    types.Part.from_function_response(name=fc.name, response=result)
                 )
             response = chat.send_message(tool_responses)
 

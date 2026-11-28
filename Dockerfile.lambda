@@ -1,0 +1,30 @@
+# AgriSense AI — LITE API image for AWS Lambda (container image)
+#
+#   docker build --platform linux/amd64 --provenance=false -f Dockerfile.lambda -t agrisense-api .
+#
+# Lambda handler: serving.api.handler  (FastAPI wrapped by Mangum)
+# Full TensorFlow/Chroma image stays in ./Dockerfile (Render / local).
+
+FROM public.ecr.aws/lambda/python:3.11
+
+ENV AGRISENSE_LITE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=${LAMBDA_TASK_ROOT}
+
+COPY requirements-lambda.txt .
+RUN pip install --no-cache-dir -r requirements-lambda.txt
+
+COPY src/ ${LAMBDA_TASK_ROOT}/src/
+COPY services/ ${LAMBDA_TASK_ROOT}/services/
+COPY serving/ ${LAMBDA_TASK_ROOT}/serving/
+COPY data/knowledge_base/ ${LAMBDA_TASK_ROOT}/data/knowledge_base/
+# Only the TFLite model + class list — NOT the 47 MB .h5
+COPY models/efficientnet_plantvillage.tflite models/model_card.json ${LAMBDA_TASK_ROOT}/models/
+
+# src/config.py mkdir()s these on import; /var/task is read-only at runtime,
+# so they must already exist in the image.
+RUN mkdir -p ${LAMBDA_TASK_ROOT}/logs ${LAMBDA_TASK_ROOT}/plots ${LAMBDA_TASK_ROOT}/chromadb_store \
+             ${LAMBDA_TASK_ROOT}/data/raw ${LAMBDA_TASK_ROOT}/data/processed \
+ && chmod -R a+rX ${LAMBDA_TASK_ROOT}
+
+CMD ["serving.api.handler"]

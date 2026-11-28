@@ -1,0 +1,11 @@
+# Lite runtime for AWS Lambda (container image). No TensorFlow / PyTorch / ChromaDB.
+# Image size ~400 MB instead of several GB; cold start a few seconds instead of a minute.
+fastapi==0.111.1
+mangum==0.19.0
+python-multipart==0.0.9
+ai-edge-litert==1.4.0
+numpy==1.26.4
+Pillow==10.4.0
+python-dotenv==1.0.1
+requests==2.32.3
+google-genai==1.75.0

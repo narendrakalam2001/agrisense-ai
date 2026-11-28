@@ -14,14 +14,16 @@ shows a blank treatment card.
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
-import chromadb
-from chromadb.utils import embedding_functions
-
 from src.config import CHROMADB_DIR, KNOWLEDGE_BASE_DIR, configure_logging
-from src.knowledge_ingestor import COLLECTION_NAME, EMBEDDING_MODEL_NAME, IngestionError, ingest_all
+
+# chromadb / sentence-transformers are imported lazily inside ``RAGEngine`` so the
+# lite (AWS Lambda) build can run without them. Set AGRISENSE_LITE=1 to use the
+# in-memory TF-IDF retriever instead of ChromaDB.
+COLLECTION_NAME = "agrisense_knowledge_base"
 
 logger = configure_logging(__name__)
 
@@ -91,6 +93,20 @@ class RAGEngine:
         self.persist_dir = persist_dir
         self.knowledge_base_dir = knowledge_base_dir
         self.collection_name = collection_name
+        self._lite = os.getenv("AGRISENSE_LITE") == "1"
+
+        if self._lite:
+            from src.lite_retriever import TfidfRetriever, load_corpus
+
+            self._retriever = TfidfRetriever(load_corpus(knowledge_base_dir))
+            logger.info("Lite RAG: TF-IDF index built over %d chunks.", len(self._retriever.documents))
+            return
+
+        import chromadb
+        from chromadb.utils import embedding_functions
+
+        from src.knowledge_ingestor import EMBEDDING_MODEL_NAME, IngestionError, ingest_all
+
         self._client = chromadb.PersistentClient(path=str(persist_dir))
         self._embedding_fn = embedding_functions.SentenceTransformerEmbeddingFunction(
             model_name=EMBEDDING_MODEL_NAME
@@ -122,6 +138,9 @@ class RAGEngine:
             List of passage strings, most relevant first. Empty list if the
             collection has no data.
         """
+        if self._lite:
+            return self._retriever.query(query, top_k=top_k)
+
         if self._collection.count() == 0:
             logger.warning("Vector store is empty — returning no context.")
             return []
